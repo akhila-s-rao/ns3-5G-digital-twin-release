@@ -21,17 +21,21 @@ from create_delay_decomposition_data import (
     PACKET_KEYS,
     build_pdcp_packet_table,
     filter_data_only,
+    load_run_numerology,
     match_delay_probe_packet_keys,
     match_rlc_components_to_pusch,
 )
 
 
-BASE_FONT_SIZE = 19
-TICK_FONT_SIZE = 18
-LABEL_FONT_SIZE = 20
-TITLE_FONT_SIZE = 21
-FIGURE_TITLE_FONT_SIZE = 25
-LEGEND_FONT_SIZE = 19
+# These comparison plots are embedded as subfigures in a two-column paper.
+# Their source canvases are deliberately large, so use correspondingly large
+# typography that remains legible after LaTeX scales each image down.
+BASE_FONT_SIZE = 30
+TICK_FONT_SIZE = 28
+LABEL_FONT_SIZE = 30
+TITLE_FONT_SIZE = 31
+FIGURE_TITLE_FONT_SIZE = 36
+LEGEND_FONT_SIZE = 28
 
 plt.rcParams.update(
     {
@@ -220,20 +224,53 @@ def run_sort_key(run: str) -> tuple[str, int]:
 def load_run_configurations() -> dict[str, dict[str, object]]:
     tree = ast.parse(CAMPAIGN_SCRIPT.read_text(), filename=str(CAMPAIGN_SCRIPT))
     assignments = {}
+    requested_names = {
+        "COMMON_ARGS",
+        "RUNS",
+        "TRAFFIC_DEFAULTS",
+        "PACKET_SIZE_RUNS",
+        "INTER_PACKET_TIME_RUNS",
+        "BACKGROUND_LOAD_RUNS",
+    }
     for node in tree.body:
         if not isinstance(node, ast.Assign) or len(node.targets) != 1:
             continue
         target = node.targets[0]
-        if isinstance(target, ast.Name) and target.id in {"COMMON_ARGS", "RUNS"}:
+        if isinstance(target, ast.Name) and target.id in requested_names:
             assignments[target.id] = ast.literal_eval(node.value)
 
-    if not {"COMMON_ARGS", "RUNS"}.issubset(assignments):
-        raise ValueError(f"Could not read COMMON_ARGS and RUNS from {CAMPAIGN_SCRIPT}")
+    if {"COMMON_ARGS", "RUNS"}.issubset(assignments):
+        defaults = assignments["COMMON_ARGS"]
+        runs = assignments["RUNS"]
+    else:
+        required = {
+            "TRAFFIC_DEFAULTS",
+            "PACKET_SIZE_RUNS",
+            "INTER_PACKET_TIME_RUNS",
+            "BACKGROUND_LOAD_RUNS",
+        }
+        missing = sorted(required.difference(assignments))
+        if missing:
+            raise ValueError(
+                f"Could not read traffic configuration from {CAMPAIGN_SCRIPT}; "
+                f"missing: {', '.join(missing)}"
+            )
+        defaults = assignments["TRAFFIC_DEFAULTS"]
+        runs = [
+            *assignments["PACKET_SIZE_RUNS"],
+            *assignments["INTER_PACKET_TIME_RUNS"],
+            *assignments["BACKGROUND_LOAD_RUNS"],
+        ]
 
     configurations = {}
-    for run in assignments["RUNS"]:
-        configuration = dict(assignments["COMMON_ARGS"])
+    for run in runs:
+        configuration = dict(defaults)
         configuration.update(run["args"])
+        # Keep the plotting code compatible with the legacy runner field names.
+        if "delayPacketSize" not in configuration and "delayPktSize" in configuration:
+            configuration["delayPacketSize"] = configuration["delayPktSize"]
+        if "cbrLoad" not in configuration:
+            configuration["cbrLoad"] = configuration.get("totalBackgroundLoad", 0)
         configurations[run["name"]] = configuration
     return configurations
 
@@ -640,7 +677,11 @@ def load_sim_segment_attempt_delays(
     rlc_rx = rlc_rx.merge(packets, on=PACKET_KEYS, how="inner")
     tb_attempts = tb_attempts.merge(packets, on=PACKET_KEYS, how="inner")
 
-    matched_tx = match_rlc_components_to_pusch(rlc_tx, grants)
+    matched_tx = match_rlc_components_to_pusch(
+        rlc_tx,
+        grants,
+        load_run_numerology(run_dir),
+    )
     if matched_tx is None or matched_tx.empty:
         return pd.DataFrame(columns=["harq_attempts", "delay_ms"])
 
@@ -1861,8 +1902,7 @@ def plot_filtered_delay_comparison(
         [str(count) for count in segment_counts],
         sim_segment_groups,
         expeca_segment_groups,
-        "Segmentation delay by initial RLC segments\n"
-        "(no fresh backlog, no HARQ retransmissions)",
+        "Segmentation by segment count",
         "Delay (ms)",
     )
     segmentation_axis.set_xlabel("Initial RLC segments per packet")
@@ -1890,8 +1930,7 @@ def plot_filtered_delay_comparison(
         [str(count) for count in harq_counts],
         sim_harq_groups,
         expeca_harq_groups,
-        "RLC-segment delay by consecutive HARQ attempts\n"
-        "(no fresh backlog)",
+        "Segment delay by HARQ attempts",
         "Delay (ms)",
     )
     harq_axis.set_xlabel("HARQ attempts for the RLC segment")
@@ -1914,7 +1953,7 @@ def plot_filtered_delay_comparison(
         0.02,
         f"Bars shown only for groups with at least {MIN_QUANTILE_BAR_SAMPLES} samples",
         ha="right",
-        fontsize=14,
+        fontsize=22,
     )
     fig.subplots_adjust(top=0.84, bottom=0.14, left=0.07, right=0.98)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1949,7 +1988,7 @@ def plot_component_sweeps(
             "x_value": lambda config: float(config["delayPacketSize"]),
             "x_label": "Packet size (B)",
             "x_tick_label": lambda config: f"{config['delayPacketSize']}",
-            "title": "Packet-size sweep",
+            "title": "Packet size",
         },
         {
             "runs": [f"e{index}" for index in range(1, 8)],
@@ -1960,14 +1999,14 @@ def plot_component_sweeps(
             "x_tick_label": lambda config: re.fullmatch(
                 r"([0-9.]+)ms", str(config["delayInterval"])
             ).group(1),
-            "title": "Inter-packet-interval sweep",
+            "title": "Inter-packet interval",
         },
         {
             "runs": [f"c{index}" for index in range(1, 6)],
             "x_value": lambda config: float(config["cbrLoad"]),
             "x_label": "Background UDP load (Mbps)",
             "x_tick_label": lambda config: f"{float(config['cbrLoad']):g}",
-            "title": "Background-load sweep",
+            "title": "Background load",
         },
     ]
     selected_runs = set(common_runs)
@@ -2046,6 +2085,13 @@ def plot_component_sweeps(
                 spec["x_tick_label"](run_configurations[run]) for run in runs
             ]
             axis.set_xticks(x, labels)
+            axis.tick_params(axis="x", labelsize=24)
+            plt.setp(
+                axis.get_xticklabels(),
+                rotation=40,
+                ha="right",
+                rotation_mode="anchor",
+            )
             axis.set_xlabel(spec["x_label"], labelpad=9)
             axis.set_ylabel(f"{statistic_label} delay (ms)")
             axis.set_title(spec["title"], fontsize=TITLE_FONT_SIZE, pad=12)
@@ -2233,16 +2279,16 @@ def plot_delay_by_packet_counts(
         ),
     }
     count_specs = [
-        ("initial_segments", "Initial RLC segments", "Initial RLC segments per packet"),
+        ("initial_segments", "Initial RLC segments", "Initial segments"),
         (
             "mac_retransmissions",
             "MAC retransmissions",
-            "MAC retransmissions per packet",
+            "MAC retransmissions",
         ),
         (
             "rlc_retransmissions",
             "RLC retransmissions",
-            "RLC retransmissions per packet",
+            "RLC retransmissions",
         ),
     ]
 
@@ -2418,7 +2464,13 @@ def plot_run_metric_heatmap(records: list[dict[str, object]], output_path: Path)
     image = axis.imshow(normalized.to_numpy(), cmap="YlOrRd", aspect="auto")
     axis.set_xticks(np.arange(len(labels)), labels=labels)
     axis.set_yticks(np.arange(len(values)), labels=values.index)
-    axis.tick_params(axis="x", pad=10)
+    axis.tick_params(axis="x", pad=10, labelsize=23)
+    plt.setp(
+        axis.get_xticklabels(),
+        rotation=38,
+        ha="right",
+        rotation_mode="anchor",
+    )
     axis.set_ylabel("Run")
 
     percent_columns = {
@@ -2446,13 +2498,14 @@ def plot_run_metric_heatmap(records: list[dict[str, object]], output_path: Path)
                 ha="center",
                 va="center",
                 color=text_color,
-                fontsize=15,
+                fontsize=26,
                 fontweight="semibold",
             )
 
     colorbar = fig.colorbar(image, ax=axis, fraction=0.025, pad=0.02)
     colorbar.set_ticks([])
     colorbar.set_label("Relative severity within each metric")
+    fig.subplots_adjust(bottom=0.20)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=180, bbox_inches="tight")
     plt.close(fig)
