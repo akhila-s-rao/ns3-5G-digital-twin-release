@@ -40,6 +40,7 @@ main (int argc, char *argv[])
     int64_t bootstrapGrantPrbsOverride = -1;
     int64_t bootstrapMaxMcsOverride = -1;
     int64_t numerologyOverride = -1;
+    int64_t n2DelaySlotsOverride = -1;
     /*
     * From here, we instruct the ns3::CommandLine class of all the input parameters
     * that we may accept as input, as well as their description, and the storage
@@ -119,6 +120,9 @@ main (int argc, char *argv[])
     cmd.AddValue("numerology",
                  "NR numerology (0..5); SCS is 15 * 2^numerology kHz; -1 uses profile default",
                  numerologyOverride);
+    cmd.AddValue("n2DelaySlots",
+                 "Minimum UL DCI-to-PUSCH offset in slots; -1 uses profile default",
+                 n2DelaySlotsOverride);
     // Parse user input first to select the profile, then apply explicit radio overrides below.
     cmd.Parse (argc, argv);
     params.ApplyScenarioDefaults();
@@ -147,6 +151,7 @@ main (int argc, char *argv[])
                       bootstrapGrantPrbsOverride,
                       params.bootstrapGrantPrbs);
     applyUintOverride("bootstrapMaxMcs", bootstrapMaxMcsOverride, params.bootstrapMaxMcs);
+    applyUintOverride("n2DelaySlots", n2DelaySlotsOverride, params.n2DelaySlots);
     if (numerologyOverride != -1)
     {
         NS_ABORT_MSG_IF(numerologyOverride < 0 || numerologyOverride > 5,

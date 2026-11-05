@@ -12,9 +12,9 @@ MAX_PARALLEL = max(1, (os.cpu_count() or 1))
 
 # Runtime controls that are neither traffic nor radio configuration.
 EXECUTION_ARGS = {
-    "appGenerationTime": 1000,
+    "appGenerationTime": 300,
     "progressInterval": "1s",
-    "randomSeed": 3,
+    "randomSeed": 53,#3,13,23,33,43,53 # seed 3 is long with 1000s the rest are wioth 300s 
 }
 
 # Traffic defaults shared by every traffic experiment. Individual TRAFFIC_RUNS
@@ -31,6 +31,7 @@ TRAFFIC_DEFAULTS = {
 }
 
 # Default radio/configuration arguments passed to delay-benchmarking-user.
+# ToDo: make sure the parameters set here are outside the expeca scenario and not set twice 
 RADIO_DEFAULTS = {
     "digitalTwinScenario": "expeca",
     "channelScenario": "InH-OfficeOpen",
@@ -44,6 +45,7 @@ RADIO_DEFAULTS = {
     "bootstrapGrantPrbs": 5,
     "bootstrapMaxMcs": 9,
     "numerology": 1,
+    "n2DelaySlots": 6,
 }
 
 # Standard slot-based SR periodicities from 3GPP TS 38.331, indexed by
@@ -64,23 +66,28 @@ RADIO_CONFIGS = {
 
     "long_sr": {"srPeriodicitySlots": 20, "srOffsetSlots": 3,},
 
-    "high_ul_tdd": {"tddPattern": "DL|DL|DL|DL|DL|DL|F|UL|UL|UL",
-        "srPeriodicitySlots": 10, "srOffsetSlots": 6,}, # 4 UL/10 slots
+    #"high_ul_tdd": {"tddPattern": "DL|DL|DL|DL|DL|DL|F|UL|UL|UL",
+    #    "srPeriodicitySlots": 10, "srOffsetSlots": 6,}, # 4 UL/10 slots
 
-    "moderate_ul_tdd": {"tddPattern": "DL|DL|DL|DL|DL|DL|DL|F|UL|UL",
-        "srPeriodicitySlots": 10, "srOffsetSlots": 7,}, # 3 UL/10 slots
+    #"moderate_ul_tdd": {"tddPattern": "DL|DL|DL|DL|DL|DL|DL|F|UL|UL",
+    #    "srPeriodicitySlots": 10, "srOffsetSlots": 7,}, # 3 UL/10 slots
 
-    "low_ul_tdd": {"tddPattern": "DL|DL|DL|DL|DL|DL|DL|DL|F|UL",
-        "srPeriodicitySlots": 10, "srOffsetSlots": 8,}, # 2 UL/10 slots
+    #"low_ul_tdd": {"tddPattern": "DL|DL|DL|DL|DL|DL|DL|DL|F|UL",
+    #    "srPeriodicitySlots": 10, "srOffsetSlots": 8,}, # 2 UL/10 slots
 
-    #"mixed_dl_tdd": {"tddPattern": "DL|F",
-    #    "srPeriodicitySlots": 10, "srOffsetSlots": 1,},
+    ##"mixed_dl_tdd": {"tddPattern": "DL|F",
+    ##    "srPeriodicitySlots": 10, "srOffsetSlots": 1,},
 
-    #"frequent_mixed_tdd": {"tddPattern": "DL|DL|F|UL",
-    #    "srPeriodicitySlots": 20, "srOffsetSlots": 2,}, # 5 UL/10 slots
+    ##"frequent_mixed_tdd": {"tddPattern": "DL|DL|F|UL",
+    ##    "srPeriodicitySlots": 20, "srOffsetSlots": 2,}, # 5 UL/10 slots
 
-    "increase_bootstrap_grant_size_1": {"bootstrapGrantPrbs": 10,},
-    "increase_bootstrap_grant_size_2": {"bootstrapGrantPrbs": 20,},
+    #"increase_bootstrap_grant_size_10Prbs": {"bootstrapGrantPrbs": 10,},
+    #"increase_bootstrap_grant_size_20Prbs": {"bootstrapGrantPrbs": 20,},
+
+    # Numerology 2 
+    #"increase_numerology": {"numerology": 2, "srPeriodicitySlots": 20, "srOffsetSlots": 3,},
+    # K2 = 2 slots
+    #"reduce_k2_delay": {"n2DelaySlots": 2,},
 
 }
 # for 2 grants k2=6slots

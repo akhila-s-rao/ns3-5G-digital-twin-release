@@ -34,10 +34,10 @@ These csv files contain one row per UL PDCP data packet with a valid positive pa
 | `pre_hol_wait_ms` | ms | Queue wait before the packet becomes head-of-line. |
 | `backlog` | binary | `1` when `pre_hol_wait_ms > 0`, proving that the packet waited behind existing data in its `(rnti, lcid)` RLC queue; `0` when no backlog was observed, and empty when pre-HOL wait is unavailable. A zero can include the rare case where a packet entered a nonempty queue and became head-of-line within the same timestamp. |
 | `hol_wait_ms` | ms | Head-of-line wait before grant/dequeue for the first RLC segment of the packet. |
-| `queueing_delay_ms` | ms | EXPECA-aligned interval from UE PDCP transmission/RLC enqueue to a virtual dequeue one millisecond before the scheduled PUSCH carrying the packet's first RLC component. If DCI processing occurs less than one millisecond before PUSCH, the virtual dequeue is clamped to the actual DCI/RLC-dequeue timestamp. |
+| `queueing_delay_ms` | ms | EXPECA-aligned interval from UE PDCP transmission/RLC enqueue to a virtual dequeue two slot durations before the scheduled PUSCH carrying the packet's first RLC component. The slot duration is derived from the run's numerology. If DCI processing occurs less than two slots before PUSCH, the virtual dequeue is clamped to the actual DCI/RLC-dequeue timestamp. |
 | `frame_alignment_delay_ms` | ms | Interval from UE-side PDCP TX to the start of the eligible slot in which a strictly matched initial scheduling request is transmitted. This removes the intra-slot UL-control-symbol offset from the metric. |
 | `scheduling_delay_ms` | ms | Interval from UE-side PDCP TX/RLC enqueue to UE reception and processing of the UL DCI for the packet's first RLC component, populated only when the packet has a strictly matched initial scheduling request. It includes `frame_alignment_delay_ms` but excludes the subsequent initial K2 wait. |
-| `tx_retx_delay_ms` | ms | Interval from the EXPECA-aligned virtual dequeue to receiver-side RLC reception for the RLC segment of this packet with the largest delay. It includes the final one millisecond before the initial PUSCH and subsequent HARQ retransmission cycles. |
+| `tx_retx_delay_ms` | ms | Interval from the EXPECA-aligned virtual dequeue to receiver-side RLC reception for the RLC segment of this packet with the largest delay. It includes the final two slot durations before the initial PUSCH and subsequent HARQ retransmission cycles. |
 | `link_delay_ms` | ms | Delay from the packet's first EXPECA-aligned virtual dequeue to its final receiver-side RLC receive event. |
 | `delay_residual_ms` | ms | Unexplained difference after subtracting queueing, link, and receiver-side reordering delay from RAN delay, computed as `ran_delay_ms - (queueing_delay_ms + link_delay_ms + reordering_delay_ms)`. |
 | `segmentation_delay_ms` | ms | Delay due to RLC segmentation of the packet. It is defined as the extra link delay not explained by transmission plus retransmission delay of the RLC segment with the largest delay. |
@@ -54,8 +54,11 @@ These csv files contain one row per UL PDCP data packet with a valid positive pa
 and slot. The parser derives the start of that slot and uses it as the frame-alignment
 endpoint; the later PHY timestamp remains part of strict match validation.
 `UeMacSrTriggerTrace.txt` identifies why UE MAC requested that SR. The script pairs an SR with
-a trigger preceding the SR slot start for the same RNTI within 7 ms using chronological
-one-to-one matching.
+a trigger preceding the SR slot start for the same RNTI using chronological one-to-one
+matching. For each run, the maximum trigger-to-opportunity interval is one configured SR
+period plus the configured UE L1/L2 control-message latency, converted to time using that
+run's numerology, plus a 100 us timestamp-rounding margin. Legacy runs that do not record
+their SR periodicity retain the earlier fixed 7 ms window.
 Matching is performed backwards in time so that two triggers pending before consecutive
 UL-control opportunities retain their order and neither trigger is reused. Only triggers
 marked `INITIAL` are retained for delay decomposition. `RECOVERY` SRs caused by
@@ -78,8 +81,8 @@ grant. `NrUlMacStats.txt` supplies the grant timestamp and `send_start_time_delt
 which the scheduled PUSCH start is computed. Each RLC component is matched to the immediately
 preceding DATA grant for the same RNTI within 100 us. Unmatched components are not assigned
 PUSCH-based delay values and are reported in a warning. For EXPECA-aligned accounting, the
-virtual dequeue is one millisecond before PUSCH, clamped to the actual DCI/RLC-dequeue time
-when necessary. The DCI-to-virtual-dequeue part of K2 is included in queueing delay, while
+virtual dequeue is two numerology-dependent slot durations before PUSCH, clamped to the
+actual DCI/RLC-dequeue time when necessary. The DCI-to-virtual-dequeue part of K2 is included in queueing delay, while
 the final virtual-dequeue-to-PUSCH part is included in `tx_retx_delay_ms`. HARQ
 retransmission waits remain in `tx_retx_delay_ms`.
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import math
 import os
 from concurrent.futures import ProcessPoolExecutor
 from itertools import repeat
@@ -52,15 +53,232 @@ PACKET_TRACE_FILES = {
 }
 LENA_DELAY_DECOMPOSITION_CSV = "5Glena_delay_decomposition.csv"
 PACKET_KEYS = ["rnti", "lcid", "pkt_id"]
-SR_TRIGGER_MATCH_TOLERANCE_US = 7_000
+LEGACY_SR_TRIGGER_MATCH_TOLERANCE_US = 7_000
+SR_TRIGGER_MATCH_MARGIN_US = 100
+LEGACY_DEFAULT_UE_CTRL_LATENCY_SLOTS = 0
 RLC_GRANT_MATCH_TOLERANCE_US = 100
 TB_GRANT_MATCH_TOLERANCE_US = 1_000
-EXPECA_VIRTUAL_DEQUEUE_LEAD_US = 1_000
+OAI_TX_PREPARATION_LOOKAHEAD_SLOTS = 2
+LEGACY_DEFAULT_NUMEROLOGY = 1
 DEFAULT_JOBS = min(4, os.cpu_count() or 1)
 TRACE_CHUNK_ROWS = 500_000
 NR_FRAME_US = 10_000
 NR_SUBFRAME_US = 1_000
 NR_SLOTS_PER_SUBFRAME = (16, 8, 4, 2, 1)
+
+
+def virtual_dequeue_lead_us(numerology: int) -> float:
+    """Return OAI's two-slot TX-preparation lookahead in microseconds."""
+    if numerology < 0 or numerology > 4:
+        raise ValueError(f"unsupported NR numerology {numerology}; expected 0 through 4")
+    slot_duration_us = NR_SUBFRAME_US / (2**numerology)
+    return OAI_TX_PREPARATION_LOOKAHEAD_SLOTS * slot_duration_us
+
+
+def sr_trigger_match_tolerance_us(
+    numerology: int,
+    sr_periodicity_slots: int,
+    ue_ctrl_latency_slots: int = LEGACY_DEFAULT_UE_CTRL_LATENCY_SLOTS,
+) -> int:
+    """Return the maximum configured SR wait plus UE processing and a small margin."""
+    if numerology < 0 or numerology > 4:
+        raise ValueError(f"unsupported NR numerology {numerology}; expected 0 through 4")
+    if sr_periodicity_slots < 0:
+        raise ValueError("SR periodicity must be non-negative")
+    if ue_ctrl_latency_slots < 0:
+        raise ValueError("UE L1/L2 control latency must be non-negative")
+
+    slot_duration_us = NR_SUBFRAME_US / (2**numerology)
+    # A zero periodicity disables gating, so a pending SR is sent at the next
+    # MAC slot. One slot is therefore the conservative matching window.
+    opportunity_spacing_slots = max(1, sr_periodicity_slots)
+    return math.ceil(
+        (opportunity_spacing_slots + ue_ctrl_latency_slots) * slot_duration_us
+        + SR_TRIGGER_MATCH_MARGIN_US
+    )
+
+
+def load_run_numerology(input_dir: Path) -> int:
+    """Read a run's numerology, retaining a warned fallback for legacy logs."""
+    sim_info_path = input_dir / "sim_info.txt"
+    if sim_info_path.exists():
+        with sim_info_path.open(encoding="utf-8", errors="replace") as sim_info:
+            for line in sim_info:
+                key, separator, value = line.partition(",")
+                if separator and key.strip() == "numerology":
+                    try:
+                        numerology = int(value.strip())
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"invalid numerology in {sim_info_path}: {value.strip()!r}"
+                        ) from exc
+                    virtual_dequeue_lead_us(numerology)
+                    return numerology
+
+    run_cmd_path = input_dir / "run_cmd.txt"
+    if run_cmd_path.exists():
+        with run_cmd_path.open(encoding="utf-8", errors="replace") as run_cmd:
+            for token in run_cmd.read().split():
+                if token.startswith("--numerology="):
+                    value = token.split("=", 1)[1]
+                    try:
+                        numerology = int(value)
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"invalid numerology in {run_cmd_path}: {value!r}"
+                        ) from exc
+                    virtual_dequeue_lead_us(numerology)
+                    return numerology
+
+    stdout_path = input_dir / "stdout.log"
+    if stdout_path.exists():
+        with stdout_path.open(encoding="utf-8", errors="replace") as stdout:
+            for line in stdout:
+                key, separator, value = line.partition(":")
+                if separator and key.strip() == "numerology":
+                    try:
+                        numerology = int(value.strip())
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"invalid numerology in {stdout_path}: {value.strip()!r}"
+                        ) from exc
+                    virtual_dequeue_lead_us(numerology)
+                    return numerology
+
+    print(
+        f"WARN: {input_dir} has no recorded numerology; assuming legacy default "
+        f"numerology {LEGACY_DEFAULT_NUMEROLOGY} for timing calculations"
+    )
+    return LEGACY_DEFAULT_NUMEROLOGY
+
+
+def load_run_sr_periodicity_slots(input_dir: Path) -> int | None:
+    """Read the configured SR period, retaining the old window for legacy logs."""
+    sim_info_path = input_dir / "sim_info.txt"
+    if sim_info_path.exists():
+        with sim_info_path.open(encoding="utf-8", errors="replace") as sim_info:
+            for line in sim_info:
+                key, separator, value = line.partition(",")
+                if separator and key.strip() == "sr_periodicity_slots":
+                    try:
+                        periodicity = int(value.strip())
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"invalid SR periodicity in {sim_info_path}: {value.strip()!r}"
+                        ) from exc
+                    if periodicity < 0:
+                        raise ValueError(
+                            f"invalid SR periodicity in {sim_info_path}: {periodicity}"
+                        )
+                    return periodicity
+
+    run_cmd_path = input_dir / "run_cmd.txt"
+    if run_cmd_path.exists():
+        with run_cmd_path.open(encoding="utf-8", errors="replace") as run_cmd:
+            for token in run_cmd.read().split():
+                if token.startswith("--srPeriodicitySlots="):
+                    value = token.split("=", 1)[1]
+                    try:
+                        periodicity = int(value)
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"invalid SR periodicity in {run_cmd_path}: {value!r}"
+                        ) from exc
+                    if periodicity < 0:
+                        raise ValueError(
+                            f"invalid SR periodicity in {run_cmd_path}: {periodicity}"
+                        )
+                    return periodicity
+
+    stdout_path = input_dir / "stdout.log"
+    if stdout_path.exists():
+        with stdout_path.open(encoding="utf-8", errors="replace") as stdout:
+            for line in stdout:
+                key, separator, value = line.partition(":")
+                if separator and key.strip() == "srPeriodicitySlots":
+                    try:
+                        periodicity = int(value.strip())
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"invalid SR periodicity in {stdout_path}: {value.strip()!r}"
+                        ) from exc
+                    if periodicity < 0:
+                        raise ValueError(
+                            f"invalid SR periodicity in {stdout_path}: {periodicity}"
+                        )
+                    return periodicity
+
+    print(
+        f"WARN: {input_dir} has no recorded SR periodicity; retaining the legacy "
+        f"{LEGACY_SR_TRIGGER_MATCH_TOLERANCE_US} us SR-trigger matching window"
+    )
+    return None
+
+
+def load_run_ue_ctrl_latency_slots(input_dir: Path) -> int:
+    """Read the UE L1/L2 control latency, falling back to the legacy default."""
+    sim_info_path = input_dir / "sim_info.txt"
+    if sim_info_path.exists():
+        with sim_info_path.open(encoding="utf-8", errors="replace") as sim_info:
+            for line in sim_info:
+                key, separator, value = line.partition(",")
+                if separator and key.strip() == "ue_l1_l2_ctrl_latency_slots":
+                    try:
+                        latency = int(value.strip())
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"invalid UE control latency in {sim_info_path}: "
+                            f"{value.strip()!r}"
+                        ) from exc
+                    if latency < 0:
+                        raise ValueError(
+                            f"invalid UE control latency in {sim_info_path}: {latency}"
+                        )
+                    return latency
+
+    run_cmd_path = input_dir / "run_cmd.txt"
+    if run_cmd_path.exists():
+        with run_cmd_path.open(encoding="utf-8", errors="replace") as run_cmd:
+            for token in run_cmd.read().split():
+                if token.startswith("--ueL1L2CtrlLatencySlots="):
+                    value = token.split("=", 1)[1]
+                    try:
+                        latency = int(value)
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"invalid UE control latency in {run_cmd_path}: {value!r}"
+                        ) from exc
+                    if latency < 0:
+                        raise ValueError(
+                            f"invalid UE control latency in {run_cmd_path}: {latency}"
+                        )
+                    return latency
+
+    stdout_path = input_dir / "stdout.log"
+    if stdout_path.exists():
+        with stdout_path.open(encoding="utf-8", errors="replace") as stdout:
+            for line in stdout:
+                key, separator, value = line.partition(":")
+                if separator and key.strip() == "ueL1L2CtrlLatencySlots":
+                    try:
+                        latency = int(value.strip())
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"invalid UE control latency in {stdout_path}: "
+                            f"{value.strip()!r}"
+                        ) from exc
+                    if latency < 0:
+                        raise ValueError(
+                            f"invalid UE control latency in {stdout_path}: {latency}"
+                        )
+                    return latency
+
+    print(
+        f"WARN: {input_dir} has no recorded UE L1/L2 control latency; assuming "
+        f"{LEGACY_DEFAULT_UE_CTRL_LATENCY_SLOTS} slots"
+    )
+    return LEGACY_DEFAULT_UE_CTRL_LATENCY_SLOTS
+
 
 def load_tsv(path: Path) -> pd.DataFrame | None:
     if not path.exists():
@@ -84,8 +302,9 @@ def filter_data_only(df: pd.DataFrame | None) -> pd.DataFrame | None:
 def match_rlc_components_to_pusch(
     df_ul_rlc_tx: pd.DataFrame | None,
     df_ul_mac: pd.DataFrame | None,
+    numerology: int,
 ) -> pd.DataFrame | None:
-    """Attach the scheduled PUSCH start to each RLC component transmission."""
+    """Attach PUSCH timing and an OAI-aligned virtual dequeue to each RLC TX."""
     if df_ul_rlc_tx is None or df_ul_mac is None:
         return None
 
@@ -113,8 +332,8 @@ def match_rlc_components_to_pusch(
     matched["pusch_tx_time_us"] = (
         matched["grant_time_us"] + matched["send_start_time_delta_us"]
     )
-    virtual_dequeue = (
-        matched["pusch_tx_time_us"] - EXPECA_VIRTUAL_DEQUEUE_LEAD_US
+    virtual_dequeue = matched["pusch_tx_time_us"] - virtual_dequeue_lead_us(
+        numerology
     )
     matched["virtual_dequeue_time_us"] = virtual_dequeue.where(
         virtual_dequeue >= matched["rlc_tx_time_us"],
@@ -450,6 +669,7 @@ def add_sr_opportunity_time(sr: pd.DataFrame) -> pd.DataFrame:
 def match_sr_triggers(
     df_ue_phy_ctrl: pd.DataFrame | None,
     df_ue_mac_sr_trigger: pd.DataFrame | None,
+    match_tolerance_us: int,
 ) -> pd.DataFrame | None:
     """Match transmitted SRs to preceding MAC triggers one-to-one in time order."""
     if df_ue_phy_ctrl is None or df_ue_mac_sr_trigger is None:
@@ -508,7 +728,7 @@ def match_sr_triggers(
                 trigger_idx -= 1
             elif (
                 sr_opportunity_time_us - trigger_time_us
-                <= SR_TRIGGER_MATCH_TOLERANCE_US
+                <= match_tolerance_us
             ):
                 matches.append(
                     {
@@ -913,6 +1133,18 @@ def load_lena_delay_decomposition(
     packet_keys = None
     delay_packet_count = None
     try:
+        numerology = load_run_numerology(input_dir)
+        sr_periodicity_slots = load_run_sr_periodicity_slots(input_dir)
+        ue_ctrl_latency_slots = load_run_ue_ctrl_latency_slots(input_dir)
+        sr_match_tolerance_us = (
+            LEGACY_SR_TRIGGER_MATCH_TOLERANCE_US
+            if sr_periodicity_slots is None
+            else sr_trigger_match_tolerance_us(
+                numerology,
+                sr_periodicity_slots,
+                ue_ctrl_latency_slots,
+            )
+        )
         df_ul_pdcp_rx = load_trace(input_dir, "NrUlPdcpRxStats.txt")
         if delay_traffic_only:
             packet_keys, delay_packet_count = match_delay_traffic_packet_keys(
@@ -947,7 +1179,11 @@ def load_lena_delay_decomposition(
             .drop_duplicates(subset=PACKET_KEYS, keep="first")
         )
 
-    df_sr = match_sr_triggers(df_ue_phy_ctrl, df_ue_mac_sr_trigger)
+    df_sr = match_sr_triggers(
+        df_ue_phy_ctrl,
+        df_ue_mac_sr_trigger,
+        sr_match_tolerance_us,
+    )
     if df_ue_phy_ctrl is not None and df_ue_mac_sr_trigger is None:
         print(
             f"WARN: {input_dir} has no UeMacSrTriggerTrace.txt; "
@@ -963,7 +1199,7 @@ def load_lena_delay_decomposition(
             print(
                 f"WARN: {input_dir} matched {len(df_sr)} of {phy_sr_count} PHY SRs "
                 "one-to-one to preceding UE-MAC triggers within "
-                f"{SR_TRIGGER_MATCH_TOLERANCE_US} us"
+                f"{sr_match_tolerance_us} us"
             )
     df_initial_sr = None
     if df_sr is not None:
@@ -990,7 +1226,11 @@ def load_lena_delay_decomposition(
             df_pregrant_grant_wait["time_us"] = df_pregrant_grant_wait["hol_time_us"]
             df_pregrant_grant_wait = df_pregrant_grant_wait.sort_values("time_us")
 
-    df_ul_rlc_tx_pusch = match_rlc_components_to_pusch(df_ul_rlc_tx, df_ul_mac)
+    df_ul_rlc_tx_pusch = match_rlc_components_to_pusch(
+        df_ul_rlc_tx,
+        df_ul_mac,
+        numerology,
+    )
     if df_ul_rlc_tx is not None and df_ul_mac is None:
         print(
             f"WARN: {input_dir} has no NrUlMacStats.txt; PUSCH-based queueing, "
@@ -1242,9 +1482,10 @@ def main():
     csv_output_dir.mkdir(parents=True, exist_ok=True)
     print(f"Writing 5G-LENA delay decomposition CSVs under: {csv_output_dir}")
     print(
-        "NOTE: SR trigger matching tolerance is "
-        f"{SR_TRIGGER_MATCH_TOLERANCE_US} us. If the TDD pattern increases the time "
-        "between UL-control opportunities, this tolerance may need to be increased."
+        "NOTE: The SR-trigger matching window is derived independently for each run "
+        "from its recorded SR periodicity, numerology, and UE L1/L2 control latency. "
+        "Legacy runs without an SR periodicity retain the "
+        f"{LEGACY_SR_TRIGGER_MATCH_TOLERANCE_US} us window."
     )
     workers = min(args.jobs, len(lena_runs))
     print(f"Processing {len(lena_runs)} run(s) with {workers} worker(s)")

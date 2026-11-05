@@ -124,7 +124,7 @@ struct Parameters : CommonRadioParameters
 {
     friend std::ostream& operator<< (std::ostream& os, const Parameters& parameters);
 
-    std::string ns3Dir = "/home/ubuntu/ns-3-dev/";
+    std::string ns3Dir = "/root/ns3-digital-twin-release/ns3-code/";
     std::string digitalTwinScenario = "expeca";
 
     // Deployment topology parameters

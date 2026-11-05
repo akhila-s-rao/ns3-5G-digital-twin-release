@@ -275,8 +275,8 @@ frame_alignment_delay_ms is contained within scheduling_delay_ms
 scheduling_delay_ms is contained within queueing_delay_ms
 queueing_delay_ms - scheduling_delay_ms = initial DCI-to-virtual-dequeue delay
 
-The EXPECA-aligned virtual dequeue is one millisecond before first PUSCH, clamped
-to the actual DCI/RLC-dequeue time when the DCI-to-PUSCH interval is shorter.
+The EXPECA-aligned virtual dequeue is two numerology-dependent slot durations
+before first PUSCH, clamped to the actual DCI/RLC-dequeue time when needed.
 
 delay_residual_ms = ran_delay_ms - (queueing_delay_ms + tx_retx_delay_ms + segmentation_delay_ms + reordering_delay_ms)
 """
