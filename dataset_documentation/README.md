@@ -83,7 +83,7 @@ The seed directories are:
 
 ## Download
 
-**Google Drive link:** `TO ADD AFTER UPLOAD`
+**Download:** [Google Drive folder containing the dataset TAR and README](https://drive.google.com/drive/folders/1ri-lEMtLknnHW55Hqn2xiYxC8jwfg4XA?usp=sharing)
 
 The Google Drive download includes a short README alongside and inside the
 dataset archive. That README describes the archive structure, disk-space
