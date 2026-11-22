@@ -30,7 +30,7 @@ cd ns3-code
 
 The custom scripts we have created to generate data live in `ns3-code/contrib/nr/examples/5G-LENA-digital-twin-script/`
 
-Scripts `cellular-network-user.cc` and `delay-benchmarking-user.cc` create the two main dataset-generation scenarios. The experiment setup, dataset links, and data-format documentation are collected in [dataset_documentation/README.md](dataset_documentation/README.md).
+Scripts `cellular-network-user.cc` and `delay-benchmarking-user.cc` create the two main data-generation scenarios. The currently released delay dataset uses the controlled benchmarking scenario. Its traffic sweeps, radio-configuration experiments, download link, and data-format documentation are collected in [dataset_documentation/README.md](dataset_documentation/README.md).
 
 ### Batch runners for large simulation campaigns
 These scripts help setup a simulation campaign with multiple simulations in parallel over multiple parameter settings:
@@ -48,8 +48,10 @@ These scripts live in `data_processing_scripts/`.
 
 ## Datasets and Documentation
 
-You can also download the datasets that we have generated.
-Dataset access, experiment setup, and data-format documentation are here:
+The current benchmarking and radio-configuration datasets can be downloaded
+using the link in the dataset documentation. The download includes its own
+README with archive contents, disk-space requirements, and restoration steps;
+those details are not repeated here.
 
 - [Dataset documentation](dataset_documentation/README.md)
 
