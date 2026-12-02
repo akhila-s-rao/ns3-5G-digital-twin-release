@@ -83,9 +83,7 @@ The seed directories are:
 
 ## Download
 
-**Download:** [Google Drive folder containing the dataset TAR and README](https://drive.google.com/drive/folders/1ri-lEMtLknnHW55Hqn2xiYxC8jwfg4XA?usp=sharing)
-
-The Google Drive download includes a short README alongside and inside the
-dataset archive. That README describes the archive structure, disk-space
-requirements, and the commands needed to restore the folder layout expected by
-the analysis scripts.
+The benchmark dataset and each of the six radio-configuration seeds are
+packaged as separate ZIPs. See the README in the download folder for file
+sizes and extraction instructions.
+[Google Drive dataset folder](https://drive.google.com/drive/folders/1ri-lEMtLknnHW55Hqn2xiYxC8jwfg4XA?usp=sharing)

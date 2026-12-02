@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import math
+from itertools import islice
 from pathlib import Path
 
 import pandas as pd
@@ -13,6 +14,11 @@ ANNOTATION_FONT_SIZE = 16
 TITLE_FONT_SIZE = LABEL_FONT_SIZE * 2
 TITLE_PAD = 10
 DRB_LCID_MIN = 3  # SRB0/1/2 are reserved; DRB/data LCIDs start at 3.
+NR_RB_OVERHEAD = 0.04
+NR_SUBCARRIERS_PER_PRB = 12
+NR_SYMBOLS_PER_SLOT = 14
+NR_DL_CTRL_SYMBOLS = 1
+NR_UL_CTRL_SYMBOLS = 1
 KNOWN_LOGS = [
     "UlRxTbTrace.txt",
     "delay_trace.txt",
@@ -171,17 +177,84 @@ def compute_ul_probe_drop_rate(df_delay: pd.DataFrame | None, rnti: int) -> floa
     received = unique_seq.shape[0]
     return 1.0 - (received / expected)
 
-def compute_prbs_per_ms(df_ul_mac: pd.DataFrame | None, rnti: int) -> float:
-    if df_ul_mac is None or "num_prbs" not in df_ul_mac.columns or "time_us" not in df_ul_mac.columns:
+def load_ul_prb_symbol_budget_per_ms(input_dir: Path) -> float | None:
+    """Estimate nominal UL allocation capacity for the run's single BWP.
+
+    Use the same RB overhead and control-symbol defaults as 5G-LENA.
+    The budget includes UL symbols that may later be reserved for SRS.
+    """
+    info_path = input_dir / "sim_info.txt"
+    settings = {}
+    if info_path.is_file():
+        with info_path.open(encoding="utf-8", errors="replace") as info:
+            for line in info:
+                key, separator, value = line.partition(",")
+                if separator:
+                    settings[key.strip()] = value.strip()
+
+    # Bandwidth is printed to stdout; older runs also report numerology there.
+    stdout_settings = {}
+    stdout_path = input_dir / "stdout.log"
+    if stdout_path.is_file():
+        with stdout_path.open(encoding="utf-8", errors="replace") as stdout:
+            for line in islice(stdout, 80):
+                key, separator, value = line.partition(":")
+                if separator:
+                    stdout_settings[key.strip()] = value.strip()
+
+    pattern = settings.get("tdd_pattern", stdout_settings.get("tddPattern", ""))
+    slots = pattern.strip("|").upper().split("|")
+    if any(slot not in {"DL", "S", "F", "UL"} for slot in slots):
+        return None
+    try:
+        bandwidth_hz = float(
+            settings.get("bandwidth_hz", stdout_settings.get("bandwidthHz", ""))
+        )
+        numerology = int(settings.get("numerology", stdout_settings.get("numerology", "")))
+        rb_per_rbg = int(
+            settings.get("num_rb_per_rbg", stdout_settings.get("numRbPerRbg", "1"))
+        )
+        f_slot_cap = 0
+        if "F" in slots:
+            f_slot_cap = int(
+                settings.get(
+                    "f_slot_ul_allocation_symbols",
+                    stdout_settings.get("fSlotUlAllocationSymbols", ""),
+                )
+            )
+    except ValueError:
+        return None
+    if not math.isfinite(bandwidth_hz) or bandwidth_hz <= 0:
+        return None
+    if not 0 <= numerology <= 4 or rb_per_rbg <= 0 or f_slot_cap < 0:
+        return None
+
+    slots_per_ms = 2**numerology
+    prb_width_hz = 15_000 * slots_per_ms * NR_SUBCARRIERS_PER_PRB
+    phy_prbs = int(bandwidth_hz * (1 - NR_RB_OVERHEAD) / prb_width_hz)
+    schedulable_prbs = (phy_prbs // rb_per_rbg) * rb_per_rbg
+    full_ul_symbols = NR_SYMBOLS_PER_SLOT - NR_UL_CTRL_SYMBOLS
+    flexible_ul_symbols = full_ul_symbols - NR_DL_CTRL_SYMBOLS
+    if f_slot_cap:
+        flexible_ul_symbols = min(flexible_ul_symbols, f_slot_cap)
+    # The native S slot carries UL control only. These datasets use F for mixed data.
+    ul_symbols = slots.count("UL") * full_ul_symbols + slots.count("F") * flexible_ul_symbols
+    budget = schedulable_prbs * ul_symbols * slots_per_ms / len(slots)
+    return budget if budget > 0 else None
+
+
+def compute_prb_symbols_per_ms(df_ul_mac: pd.DataFrame | None, rnti: int) -> float:
+    columns = ["time_us", "num_prbs", "num_symbols"]
+    if df_ul_mac is None or not {"rnti", *columns}.issubset(df_ul_mac.columns):
         return float("nan")
-    df = df_ul_mac[df_ul_mac["rnti"] == rnti][["time_us", "num_prbs"]].dropna()
+    df = df_ul_mac.loc[df_ul_mac["rnti"] == rnti, columns].dropna()
     if df.empty:
         return float("nan")
-    total_prbs = float(df["num_prbs"].sum())
     time_span_us = float(df["time_us"].max() - df["time_us"].min())
     if time_span_us <= 0:
         return float("nan")
-    return total_prbs / (time_span_us / 1000.0)
+    total_prb_symbols = float((df["num_prbs"] * df["num_symbols"]).sum())
+    return total_prb_symbols / (time_span_us / 1000.0)
 
 def compute_load_throughput(df_load: pd.DataFrame | None) -> dict[str, float]:
     if df_load is None or df_load.empty:
@@ -370,11 +443,13 @@ def plot_run(input_dir: Path, output_dir: Path, target_rnti: int) -> None:
             tbler_series = df_ul_tb[df_ul_tb["rnti"] == rnti]["tbler"]
             tbler_mean = float(tbler_series.mean()) if not tbler_series.empty else float("nan")
         ul_probe_drop_rate = compute_ul_probe_drop_rate(df_delay, rnti)
-        ul_prbs_per_ms = compute_prbs_per_ms(df_ul_mac, rnti)
-        # Assumes 106 PRBs per slot and, within a 10 ms frame, 4 UL slots plus 4 S slots
-        # that can carry UL. That yields up to 8 UL-capable slots per 10 ms, so the UL PRB
-        # budget is 106 * 8 = 848 PRBs per 10 ms, i.e., 84.8 PRBs/ms.
-        ul_prb_fraction = ul_prbs_per_ms / 84.8 if not math.isnan(ul_prbs_per_ms) else float("nan")
+        ul_prb_symbols_per_ms = compute_prb_symbols_per_ms(df_ul_mac, rnti)
+        ul_budget_per_ms = load_ul_prb_symbol_budget_per_ms(input_dir)
+        ul_prb_fraction = float("nan")
+        if ul_budget_per_ms is not None:
+            ul_prb_fraction = ul_prb_symbols_per_ms / ul_budget_per_ms
+        elif math.isfinite(ul_prb_symbols_per_ms):
+            emit("WARN: UL PRB usage fraction unavailable from the run's radio settings")
         rlc_pdus_per_ip = compute_rlc_pdus_per_ip(df_ul_rlc, rnti)
         rlc_pdus_per_ip_ts = compute_rlc_pdus_per_ip_ts(df_ul_rlc, rnti)
 
@@ -390,10 +465,11 @@ def plot_run(input_dir: Path, output_dir: Path, target_rnti: int) -> None:
             mac_pdus = df_ul_tb[df_ul_tb["rnti"] == rnti].shape[0] if df_ul_tb is not None else 0
         ul_pdcp_tp_mbps = ul_pdcp_throughput.get(rnti, float("nan"))
 
+        app_pdu_summary = f"app_pdus={app_pdus} " if app_pdus else ""
         emit(
             f"rnti {rnti}: ul_prbs_frac={ul_prb_fraction:.6f} "
             f"ul_tbler_mean={tbler_mean:.6f} ul_probe_drop_rate={ul_probe_drop_rate:.6f} "
-            f"app_pdus={app_pdus} pdcp_pdus={pdcp_pdus} rlc_pdus={rlc_pdus} mac_pdus={mac_pdus} "
+            f"{app_pdu_summary}pdcp_pdus={pdcp_pdus} rlc_pdus={rlc_pdus} mac_pdus={mac_pdus} "
             f"gnb_bsr_count={bsr_counts.get(rnti, 0)} "
             f"ul_pdcp_throughput (Mbps)={ul_pdcp_tp_mbps:.6f}"
         )

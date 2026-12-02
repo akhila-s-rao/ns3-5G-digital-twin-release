@@ -38,22 +38,39 @@ These scripts help setup a simulation campaign with multiple simulations in para
 - `ns3-code/contrib/nr/examples/5G-LENA-digital-twin-script/run-parallel-bursty-traffic-sims.py`
 - `ns3-code/contrib/nr/examples/5G-LENA-digital-twin-script/run-parallel-benchmarking-sims.py`
 
-### Data analysis, visualization and processing scripts 
-These scripts live in `data_processing_scripts/`.
+### Data processing and analysis
 
-- `create_parsed_uplink_data.py`: aggregates raw ns-3 trace logs into aligned per-RNTI time-window CSVs.
-- `create_delay_decomposition_data.py`: creates per-packet 5G-LENA delay-decomposition CSVs from raw 5G-LENA trace logs.
-- `visualize_raw_data.py`: generates per-RNTI raw-trace histograms, CDFs, timeseries plots, and summary text.
-- `compare_delay_decomposition_distributions.py`: compares ExPeCA (Testbed at KTH) delay-decomposition CSVs against generated 5G-LENA delay-decomposition CSVs and writes histogram, CDF, and packet-index series plots.
+**Plot experiment results**
+
+- Plot the benchmark sweeps for packet and burst size, inter-packet time, background load, and number of background UEs using the benchmark CSVs. [plot_simulation_parameter_sweeps.py](data_processing_scripts/plot_simulation_parameter_sweeps.py)
+- Compare delay across radio settings and random seeds using the benchmark and vary-config CSVs. [plot_radio_config_comparisons.py](data_processing_scripts/plot_radio_config_comparisons.py)
+- Compare simulation with ExPeCA measurements. This script uses the CSVs and raw traces from both sources. [compare_delay_decomp.py](data_processing_scripts/compare_delay_decomp.py)
+
+**Process raw logs**
+
+The dataset ZIPs already include the delay decomposition CSVs and burst
+segment counts used by the plotting scripts.
+
+- Run this again only when you generate new simulation logs. It calculates the delay components for each packet and writes them to CSV. [create_delay_decomposition_data.py](data_processing_scripts/create_delay_decomposition_data.py)
+- Run this again only if you regenerate the `z`-series burst simulations. It rebuilds `burst_initial_rlc_segments.csv`, which counts the unique initial RLC segments per completed burst. [create_burst_initial_segment_data.py](data_processing_scripts/create_burst_initial_segment_data.py)
+- Aggregate raw trace metrics into time windows for each UE. [create_parsed_uplink_data.py](data_processing_scripts/create_parsed_uplink_data.py)
+- Create a smaller copy of the benchmark logs containing the delay-probe traffic. [create_probe_only_raw_dataset.py](data_processing_scripts/create_probe_only_raw_dataset.py)
+
+**Inspect a run or summarize delays**
+
+- Plot one UE’s raw traces to see how its signal quality, PRB allocations, RLC queue, and uplink delay change during a run. It also writes a text summary. [visualize_raw_data.py](data_processing_scripts/visualize_raw_data.py)
+- Estimate packet delay from SR and TDD timing with zero retransmissions. [estimate_no_retx_base_delay.py](data_processing_scripts/estimate_no_retx_base_delay.py)
+- Write text summaries from the simulation and ExPeCA delay CSVs. [create_delay_decomposition_summary.py](data_processing_scripts/create_delay_decomposition_summary.py)
+
+The ExPeCA comparison and summary scripts use a common helper to clean the
+testbed data. [expeca_data_cleaning.py](data_processing_scripts/expeca_data_cleaning.py)
 
 ## Datasets and Documentation
 
-The current benchmarking and radio-configuration datasets can be downloaded
-using the link in the dataset documentation. The download includes its own
-README with archive contents, disk-space requirements, and restoration steps;
-those details are not repeated here.
-
-- [Dataset documentation](dataset_documentation/README.md)
+The dataset is packaged as one benchmark ZIP and one ZIP per radio-configuration
+seed. The README in the download folder explains where to extract them.
+See the experiment descriptions and download link in the
+[dataset documentation](dataset_documentation/README.md).
 
 ## Notes
 
